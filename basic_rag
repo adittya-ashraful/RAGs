@@ -1,0 +1,102 @@
+from dotenv import load_dotenv
+import os
+from langchain_groq import ChatGroq
+
+
+load_dotenv("e:/Lnagchain/lang_projetcts/.env.dev")  
+
+
+API_KEY = os.getenv("API_KEY")
+# print("loaded API_KEY:", API_KEY)
+
+model="llama-3.3-70b-versatile"
+llm = ChatGroq(
+    model=model,
+    groq_api_key=API_KEY,
+    temperature=0,
+    max_retries=2
+)
+#Document Ingection
+from langchain_community.document_loaders import PyPDFLoader
+loader = PyPDFLoader("E:/Lnagchain/lang_projetcts/Manual.pdf")
+documents = loader.load()
+# print(len(documents))
+
+#Text Splitter
+from langchain_text_splitters import RecursiveCharacterTextSplitter,CharacterTextSplitter
+recursive_splitter = RecursiveCharacterTextSplitter(
+    chunk_size=1000,
+    chunk_overlap=200,
+    length_function=len,
+    is_separator_regex=False,
+)
+chunks=recursive_splitter.split_documents(documents)
+# print(chunks)
+# print(len(chunks.page_content)for chunk in chunks)
+
+
+
+# character_text_splitter = CharacterTextSplitter(
+#     separator="\n",
+#     chunk_size=1000,
+#     chunk_overlap=200,
+#     length_function=len,
+#     is_separator_regex=False,
+# )
+# char_chunks=character_text_splitter.split_documents(documents)
+# print("\n CharacterTextSplitter:\n")
+# print(char_chunks)
+# print(len(chunk.page_content)for chunk in char_chunks)
+
+
+
+#Embedding and Storing chunks
+
+from langchain_community.vectorstores import Chroma
+from langchain_openai import OpenAIEmbeddings
+
+
+openai_api_key = os.getenv("openai_api_key")
+embeddings = OpenAIEmbeddings(
+    model="text-embedding-3-small",
+    openai_api_key=openai_api_key
+)
+
+vectorstore = Chroma.from_documents(
+    documents=chunks,
+    embedding=embeddings,
+    persist_directory="E:/Lnagchain/lang_projetcts/chroma_db"
+)
+# # vectorstore.persist()  # ⚠️ REQUIRED to save changes! not necessary here but after adding new documents
+# # In langchain-chroma, data is persisted automatically on initialization and modification, so .persist() is typically no longer required.
+
+# print(len(vectorstore._collection.get()["documents"]))
+
+#LCEL Retriver chain
+
+#retrieve
+retriever = vectorstore.as_retriever(search_type="similarity",search_kwargs={"k":2})
+
+#chat prompt
+from langchain_core.prompts import ChatPromptTemplate
+chat = ChatPromptTemplate.from_messages(
+    [
+        ("system", """Use this following pieces of context to answer the users question.
+        If you don't know the answer, just say that you don't know.
+        context:{context}
+        question:{question}"""),
+    ]
+)
+#building lcel retriever chain
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnableLambda
+from langchain_core.runnables import RunnablePassthrough
+chain =(
+    {"context":RunnableLambda(lambda x: retriever.invoke(x['question'])),
+    "question":RunnablePassthrough()}
+    |chat
+    |llm
+    |StrOutputParser()
+)
+result = chain.invoke({"question": "What is the leaving policy?"})
+print(result)
